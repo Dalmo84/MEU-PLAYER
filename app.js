@@ -78,6 +78,14 @@ function detect(u){
   if(/\.(jpe?g|png|gif|webp|svg|bmp|avif)$/.test(p))return'image';
   return'video';
 }
+// Converte links de compartilhamento do Dropbox em link direto do arquivo
+function norm(u){
+  try{
+    const x=new URL(u);
+    if(/(^|\.)dropbox\.com$/.test(x.hostname)){x.searchParams.delete('dl');x.searchParams.set('raw','1');return x.toString()}
+  }catch(e){}
+  return u;
+}
 function fname(it){
   const last=decodeURIComponent(it.url.split('?')[0].split('/').pop()||'');
   return last||it.title.replace(/[^\w\-]+/g,'_');
@@ -112,7 +120,7 @@ function play(i,s,ctx){
   $('playerCard').hidden=false;$('now').textContent=it.title;$('msg').textContent='';
   const st=$('stage');st.innerHTML='';
   el=document.createElement(it.type==='image'?'img':it.type);
-  el.src=it.url;
+  el.src=norm(it.url);
   if(it.type==='image'){timer=setTimeout(next,5000)}
   else{el.controls=true;el.autoplay=true;el.preload='auto';el.playsInline=true;el.playbackRate=+speed;el.onended=next}
   el.onerror=()=>{$('msg').textContent='Não foi possível carregar este item. Pulando em 3 s...';timer=setTimeout(next,3000)};
@@ -196,7 +204,7 @@ if($('copy'))$('copy').onclick=async()=>{
   const it=curItem();if(!it)return;
   $('msg').textContent=(await copyText(it.url))?'Link copiado ✔ Agora é só colar no navegador.':'Não foi possível copiar. Use "Abrir" e copie o endereço da barra.';
 };
-$('open').onclick=()=>{const it=curItem();if(it)window.open(it.url,'_blank')};
+$('open').onclick=()=>{const it=curItem();if(it)window.open(norm(it.url),'_blank')};
 
 // TV: Chromecast (Remote Playback API) e AirPlay (Safari)
 $('cast').onclick=async()=>{
@@ -217,13 +225,13 @@ $('dl').onclick=async()=>{
   const it=curItem();if(!it)return;
   $('msg').textContent='Baixando...';
   try{
-    const r=await fetch(it.url);if(!r.ok)throw 0;
+    const r=await fetch(norm(it.url));if(!r.ok)throw 0;
     const b=await r.blob();
     const a=document.createElement('a');a.href=URL.createObjectURL(b);a.download=fname(it);
     document.body.appendChild(a);a.click();a.remove();
     $('msg').textContent='Download iniciado ✔';
   }catch(e){
-    const a=document.createElement('a');a.href=it.url;a.download=fname(it);a.target='_blank';a.rel='noopener';
+    const a=document.createElement('a');a.href=norm(it.url);a.download=fname(it);a.target='_blank';a.rel='noopener';
     document.body.appendChild(a);a.click();a.remove();
     $('msg').textContent='O servidor bloqueou o download direto. O arquivo abriu em outra aba: use "Salvar como" ou segure o dedo sobre ele.';
   }
