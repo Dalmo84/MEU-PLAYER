@@ -68,7 +68,7 @@ function refreshSelects(){
     +LOCKED.filter(l=>V[l.id].arr).map(l=>`<option value="${l.id}">${l.name} 🔒</option>`).join('');
   d.value=[...d.options].some(o=>o.value===view)?view:'';
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden)LOCKED.forEach(l=>{if(V[l.id].arr)lock(l.id)})});
+document.addEventListener('visibilitychange',()=>{if(document.hidden)LOCKED.forEach(l=>{if(V[l.id].arr&&!(playSrc===l.id&&el&&el.tagName!=='IMG'&&!el.paused))lock(l.id)})});
 
 // ---- Player ----
 function detect(u){
@@ -89,6 +89,34 @@ function norm(u){
 function fname(it){
   const last=decodeURIComponent(it.url.split('?')[0].split('/').pop()||'');
   return last||it.title.replace(/[^\w\-]+/g,'_');
+}
+// ---- Retomar posição e recuperar travamentos (arquivos longos) ----
+let stallT=null,retries=0,lastSave=0,rt=0;
+const posOf=u=>(ld('mp_pos',{})[u]||0);
+function savePos(u,t){const m=ld('mp_pos',{});m[u]=Math.floor(t);const k=Object.keys(m);if(k.length>200)delete m[k[0]];sv('mp_pos',m)}
+function clearPos(u){const m=ld('mp_pos',{});if(u in m){delete m[u];sv('mp_pos',m)}}
+function recover(){
+  const it=curItem();if(!el||!it||it.type==='image')return;
+  if(retries>=8){$('msg').textContent='A conexão com o arquivo caiu. Toque em ▶ para tentar de novo.';return}
+  retries++;const t=el.currentTime||0;rt=t;
+  $('msg').textContent='Conexão instável, reconectando... ('+retries+')';
+  const m=el;m.src=norm(it.url);
+  m.onloadedmetadata=()=>{try{m.currentTime=t}catch(e){}m.play().catch(()=>{})};
+  m.load();
+}
+function hookMedia(m,it){
+  m.addEventListener('timeupdate',()=>{
+    clearTimeout(stallT);
+    if(retries&&m.currentTime-rt>60)retries=0;
+    if(m.duration>600&&Date.now()-lastSave>5000){lastSave=Date.now();savePos(it.url,m.currentTime)}
+  });
+  m.addEventListener('playing',()=>{clearTimeout(stallT);if($('msg').textContent.startsWith('Conexão'))$('msg').textContent=''});
+  ['waiting','stalled'].forEach(ev=>m.addEventListener(ev,()=>{clearTimeout(stallT);stallT=setTimeout(()=>{if(!m.paused&&!m.ended)recover()},15000)}));
+  m.addEventListener('loadedmetadata',()=>{const p=posOf(it.url);if(p>5&&m.duration>600&&p<m.duration-10){try{m.currentTime=p}catch(e){}}},{once:true});
+  m.onerror=()=>{
+    if(m.currentTime>5&&retries<8){clearTimeout(stallT);stallT=setTimeout(recover,3000);return}
+    $('msg').textContent='Não foi possível carregar este item. Pulando em 3 s...';timer=setTimeout(next,3000);
+  };
 }
 const persist=s=>s==='main'?sv('mp_items',items):saveVault(s);
 function visible(){return arrOf(viewSrc()).map((it,i)=>({it,i})).filter(o=>inView(o.it,viewSrc()))}
@@ -116,17 +144,26 @@ function render(){
 function play(i,s,ctx){
   s=s||viewSrc();playCtx=ctx||view;const arr=arrOf(s);
   if(i<0||i>=arr.length)return;
-  clearTimeout(timer);playSrc=s;cur=i;const it=arr[i];
+  clearTimeout(timer);clearTimeout(stallT);retries=0;playSrc=s;cur=i;const it=arr[i];
   $('playerCard').hidden=false;$('now').textContent=it.title;$('msg').textContent='';
   const st=$('stage');st.innerHTML='';
   el=document.createElement(it.type==='image'?'img':it.type);
   el.src=norm(it.url);
   if(it.type==='image'){timer=setTimeout(next,5000)}
-  else{el.controls=true;el.autoplay=true;el.preload='auto';el.playsInline=true;el.playbackRate=+speed;el.onended=next}
-  el.onerror=()=>{$('msg').textContent='Não foi possível carregar este item. Pulando em 3 s...';timer=setTimeout(next,3000)};
+  else{el.controls=true;el.autoplay=true;el.preload='auto';el.playsInline=true;el.playbackRate=+speed;el.onended=()=>{clearPos(it.url);next()};hookMedia(el,it);mediaCtl(it)}
+  if(it.type==='image')el.onerror=()=>{$('msg').textContent='Não foi possível carregar este item. Pulando em 3 s...';timer=setTimeout(next,3000)};
   st.appendChild(el);
   $('fav').textContent=it.fav?'⭐ Favorito':'☆ Favoritar';
   render();scrollTo({top:0,behavior:'smooth'});
+}
+// Controles na tela de bloqueio / notificação (ajuda a manter o áudio em segundo plano)
+function mediaCtl(it){
+  try{
+    if(!('mediaSession' in navigator))return;
+    if(typeof MediaMetadata!=='undefined')navigator.mediaSession.metadata=new MediaMetadata({title:it.title,artist:'Meu Player'});
+    navigator.mediaSession.setActionHandler('nexttrack',next);
+    navigator.mediaSession.setActionHandler('previoustrack',prev);
+  }catch(e){}
 }
 function pool(){
   const arr=arrOf(playSrc);
